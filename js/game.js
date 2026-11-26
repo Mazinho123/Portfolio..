@@ -26,6 +26,11 @@
     { key: 'projects', label: 'PROJECTS', color: 'MIDDLE', pal: 'red', x: 76 },
     { key: 'skills', label: 'SKILLS', color: 'RIGHT', pal: 'red', x: 114 }
   ];
+  // Things the cursor can select in the lab: the three orbs, then the professor (Champion battle).
+  const TARGETS = [
+    ...SECTIONS.map(s => ({ ...s, w: 16, cursorTop: 51, tagTop: 37 })),
+    { key: 'champion', label: 'CHALLENGE', x: 172, w: 32, cursorTop: 43, tagTop: 29 }
+  ];
 
   /* ---------------- helpers ---------------- */
   const fill = (s, extra = {}) => String(s == null ? '' : s).replace(/\{(\w+)\}/g, (m, k) =>
@@ -47,6 +52,8 @@
     return e;
   }
   const TYPE_COLORS = ['#e0663a', '#3f7fe0', '#42a858', '#c9a227', '#9a59c9', '#d4508a', '#3aa6a6', '#7a8a9a', '#c8553d', '#5a6fd0'];
+  // A project's sprite: a hand-drawn one if `sprite` names it, else generated from its name.
+  const spriteFor = (p, fallback) => S.named(p && p.sprite) || S.creature((p && p.name) || String(fallback));
   const badge = t => `<span class="badge" style="background:${TYPE_COLORS[S.hashStr(String(t).toLowerCase()) % TYPE_COLORS.length]}">${esc(String(t).toUpperCase())}</span>`;
 
   function wrapText(text, cpl) {
@@ -253,9 +260,12 @@
       this.show();
       for (const t of list(texts)) for (const p of this.paginate(t, extra)) await this.page(p);
     },
+    // text may be an array: every entry but the last is said first, the last is the question itself.
     async ask(text, options, extra) {
       this.show();
-      const pages = this.paginate(text, extra);
+      const texts = list(text);
+      if (texts.length > 1) await this.say(texts.slice(0, -1), extra);
+      const pages = this.paginate(texts[texts.length - 1], extra);
       for (let i = 0; i < pages.length - 1; i++) await this.page(pages[i]);
       await this.page(pages[pages.length - 1], false);
       return Menu.choose(options, this.menuParent);
@@ -310,6 +320,8 @@
       root.appendChild(bg);
       root.appendChild(el('div', 'led-blink'));
       Prof.init(root);
+      Prof.cv.addEventListener('click', e => { if (Choose.active()) { e.stopPropagation(); Choose.click(TARGETS.length - 1); } });
+      Prof.cv.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') Choose.hover(TARGETS.length - 1); });
       this.orbs = SECTIONS.map((s, i) => {
         const b = el('button', 'orb');
         b.style.left = s.x + 'px';
@@ -336,10 +348,12 @@
       const on = i >= 0;
       this.cursor.hidden = this.tag.hidden = !on;
       if (!on) return;
-      const cx = SECTIONS[i].x + 8;
+      const t = TARGETS[i], cx = t.x + t.w / 2;
       this.cursor.style.left = (cx - 3) + 'px';
+      this.cursor.style.top = t.cursorTop + 'px';
       this.tag.style.left = cx + 'px';
-      this.tag.textContent = SECTIONS[i].label;
+      this.tag.style.top = t.tagTop + 'px';
+      this.tag.textContent = t.label;
     },
     markSeen(i) { this.orbs[i].classList.add('seen'); }
   };
@@ -362,23 +376,29 @@
     },
     active() { return !!this.ctrl && Input.top === this.ctrl && !Input.locked; },
     set(i, force) {
-      i = (i + SECTIONS.length) % SECTIONS.length;
+      i = (i + TARGETS.length) % TARGETS.length;
       if (i === this.sel && !force) return;
       if (!force) Snd.move();
       this.sel = i;
       Lab.highlight(i);
-      const s = SECTIONS[i];
-      Dialog.info(list(SC.blurbs)[i] || s.label, { COLOR: s.color, SECTION: s.label });
+      const t = TARGETS[i];
+      if (t.key === 'champion') Dialog.info(SC.championBlurb || 'Fancy a challenge? Battle CHAMPION {NAME}!');
+      else Dialog.info(list(SC.blurbs)[i] || t.label, { COLOR: t.color, SECTION: t.label });
     },
     hover(i) { if (this.active()) this.set(i); },
     click(i) { if (!this.active()) return; if (i === this.sel) this.pick(); else this.set(i); },
     async pick() {
       Input.pop(this.ctrl);
       this.ctrl = null;
-      const i = this.sel, s = SECTIONS[i];
+      const i = this.sel, t = TARGETS[i];
       Snd.confirm();
-      const ans = await Dialog.ask(SC.confirm || 'So! You want the {COLOR} ORB?', ['YES', 'NO'], { COLOR: s.color, SECTION: s.label });
-      if (ans === 0) await openOrb(i);
+      if (t.key === 'champion') {
+        const go = await Dialog.ask(SC.championConfirm || 'Battle CHAMPION {NAME} in a job interview?', ['YES', 'NO']);
+        if (go === 0) await runChampion();
+      } else {
+        const ans = await Dialog.ask(SC.confirm || 'So! You want the {COLOR} ORB?', ['YES', 'NO'], { COLOR: t.color, SECTION: t.label });
+        if (ans === 0) await openOrb(i);
+      }
       this.enter();
     }
   };
@@ -405,10 +425,23 @@
     await Dialog.say(list(SC.after)[i]);
     if (first && seen.size === SECTIONS.length) {
       await Dialog.say(SC.allSeen);
+      if (D.champion) {
+        const c = await Dialog.ask(SC.championOffer || 'Think you can judge {NAME}? Challenge the CHAMPION!', ['YES', 'NO']);
+        if (c === 0) { await runChampion(); return; }
+      }
+      await Dialog.say(SC.contactLead);
       const a = await Dialog.ask(SC.offerContact || "Want {NAME}'s contact info?", ['YES', 'NO']);
       if (a === 0) await openContact();
       else await Dialog.say(SC.declineContact);
     }
+  }
+
+  // Champion battle from the lab: the professor reacts afterwards (the win path opens the contact card itself).
+  async function runChampion() {
+    Lab.highlight(-1);
+    Dialog.clear();
+    const won = await Champion.start();
+    if (won) await Dialog.say(SC.championAfter);
   }
 
   /* ---------------- CODEX (the dex device) ---------------- */
@@ -547,7 +580,7 @@
           <div class="types">${list(p.types).slice(0, 3).map(badge).join('')}</div>
           <div class="psum">${esc(p.summary || '')}</div>
           <button class="phint" type="button" tabindex="-1">A: VIEW ENTRY</button>`;
-        const cv = S.creature(p.name || String(sel));
+        const cv = spriteFor(p, sel);
         cv.className = 'creature';
         prev.querySelector('.stage').appendChild(cv);
         prev.querySelector('.phint').addEventListener('click', e => { e.stopPropagation(); openDetail(); });
@@ -581,7 +614,7 @@
         const head = el('div', 'panel phead', `<div class="pno">No.${pad3(sel + 1)}</div>
           <div class="pname">${esc(String(p.name || '').toUpperCase())}</div>
           <div class="types">${list(p.types).map(badge).join('')}</div>`);
-        const cv = S.creature(p.name || String(sel));
+        const cv = spriteFor(p, sel);
         cv.className = 'creature sm';
         head.prepend(cv);
         desc = scroller('pdesc', paras(list(p.description).length ? p.description : p.summary));
@@ -706,13 +739,15 @@
       card.setAttribute('role', 'dialog');
       card.setAttribute('aria-label', 'Contact information');
       card.innerHTML = `
-        <div class="card-head"><span>PROF. ${esc(PROF)}</span><span class="cid">SECRET FILE</span></div>
+        <div class="card-head"><span>PROF. ${esc(PROF)}</span><span class="cid">${Champion.badge ? '<i class="cbadge"></i>CHAMPION BADGE' : 'SECRET FILE'}</span></div>
         <div class="card-pic"></div>
         <div class="card-txt">${esc(fill(SC.contactIntro || "I'm only {NAME}'s lab assistant. Here's how to reach the real deal:"))}</div>
         <div class="card-mail"><span class="lbl">EMAIL</span><span class="val">${esc(email || 'NOT SET')}</span></div>
         <div class="card-acts"></div>`;
       const pic = S.professor();
       card.querySelector('.card-pic').appendChild(pic);
+      const bslot = card.querySelector('.cbadge');
+      if (bslot) bslot.replaceWith(S.badgeIcon());
       const val = card.querySelector('.val');
       const acts = [];
       if (email) {
@@ -779,8 +814,8 @@
         <div class="bmenu" hidden><div class="bmoves"></div><div class="bdesc"><div class="busage"></div><div class="btxt"></div></div></div>`;
       const q = s => root.querySelector(s);
       const foeSpr = q('.foe-spr'), meSpr = q('.me-spr');
-      foeSpr.appendChild(S.creature(B.foeSeed || FOE));
-      meSpr.appendChild(S.creature(p.name || PLAYER));
+      foeSpr.appendChild(S.named(B.foeSprite) || S.creature(B.foeSeed || FOE));
+      meSpr.appendChild(S.named(B.playerSprite) || spriteFor(p, PLAYER));
       const label = (box, name, lv) => {
         const nm = q(box + ' .nm');
         nm.textContent = name;
@@ -961,6 +996,351 @@
     }
   };
 
+  /* ---------------- Champion Interview battle ----------------
+     The visitor is the challenger (a hiring role) and asks interview questions;
+     the Champion's party (your projects) answers. Answers lower the DOUBT bar. */
+  const Champion = {
+    active: false,
+    badge: (() => { try { return localStorage.getItem('codeorb-badge') === '1'; } catch (e) { return false; } })(),
+
+    /* Resolves true when the visitor wins (the contact card has been shown). */
+    async start() {
+      const C = D.champion;
+      if (this.active || !C) return false;
+      const party = list(C.party).filter(m => m && m.id);
+      const challengers = list(C.challengers).filter(c => c && list(c.questions).length);
+      if (!party.length || !challengers.length) return false;
+      this.active = true;
+
+      const up = s => String(s == null ? '' : s).toUpperCase();
+      const CHAMP = `${up(C.title || 'CHAMPION')} ${NAME}`;
+      const byId = id => party.find(m => m.id === id) || party[0];
+      // The strongest skill from each Skills tab, so the answer shows range (AI, backend, frontend...).
+      const topSkills = () => Object.values(D.skills || {})
+        .map(cat => list(cat).filter(s => s && s.name).sort((a, b) => (Number(b.level) || 0) - (Number(a.level) || 0))[0])
+        .filter(Boolean).map(s => s.name).join(', ');
+      let cur = null, active = null;
+      const states = new Map();                 // per challenger: { doubt, asked, curved }
+      const state = () => {
+        if (!states.has(cur)) states.set(cur, { doubt: 100, asked: new Set(), curved: false });
+        return states.get(cur);
+      };
+      const chName = () => up(cur ? cur.name : 'CHALLENGER');
+      const ex = () => ({ CH: chName(), CHAMP, SKILLS: topSkills() });
+      const blocker = Input.push({ onKey: k => { if (k === 'select') openContact(); } });
+
+      /* ---- scene ---- */
+      const root = el('div', 'scene battle champ');
+      root.innerHTML = `
+        <div class="bplat foe-plat"></div><div class="bplat me-plat"></div>
+        <div class="bspr foe-spr out"></div><div class="bspr me-spr out"></div>
+        <div class="hpbox foe-box"><div class="nm"></div><div class="lvl champ-lv">CHAMP</div><div class="types"></div></div>
+        <div class="hpbox me-box" hidden><div class="nm"></div><div class="lvl role-lv"></div>
+          <div class="hprow"><span class="hpl">DOUBT</span><span class="hpbar"><i></i></span></div><div class="hpnum"></div></div>
+        <div class="bbox"><div class="dtext"></div><div class="dnext" hidden></div></div>
+        <div class="bmenu" hidden><div class="bmoves"></div><div class="bdesc"><div class="busage"></div><div class="btxt"></div><button class="bback" type="button" tabindex="-1">B:BACK</button></div></div>
+        <div class="bcmd" hidden><div class="bprompt"></div><div class="bgrid"></div></div>
+        <button class="srcchip" type="button" tabindex="-1" hidden>SOURCE CODE &#9654;</button>`;
+      const q = s => root.querySelector(s);
+      const foeSpr = q('.foe-spr'), meSpr = q('.me-spr');
+      const setCanvas = (wrap, cv) => { wrap.innerHTML = ''; wrap.appendChild(cv); };
+      const champSprite = m => S.named(m.sprite, { face: 'left' }) || S.creature(m.name);
+      const chSprite = c => S.named(c.sprite, { face: 'right' }) || S.creature(c.name);
+      const showMon = m => {
+        const nm = q('.foe-box .nm');
+        nm.textContent = up(m.name);
+        nm.classList.toggle('long', up(m.name).length > 13);
+        q('.foe-box .types').innerHTML = list(m.types).slice(0, 3).map(badge).join('');
+      };
+      const doubtBar = q('.me-box i'), doubtNum = q('.hpnum');
+      const setDoubt = async (v, instant) => {
+        doubtBar.style.transition = instant ? 'none' : '';
+        doubtBar.style.width = v + '%';
+        doubtBar.style.background = v > 50 ? '#f05838' : v > 20 ? '#f0c030' : '#48c858';
+        doubtNum.textContent = `${v}%`;
+        if (instant) { void doubtBar.offsetWidth; doubtBar.style.transition = ''; } else await sleep(700);
+      };
+      const showMe = c => {
+        q('.me-box').hidden = false;
+        setCanvas(meSpr, chSprite(c));
+        q('.me-box .nm').textContent = up(c.name);
+        q('.role-lv').textContent = up(c.role);
+        const st = states.get(c);
+        setDoubt(st ? st.doubt : 100, true);
+      };
+      const anim = async (node, cls, ms) => { node.classList.remove(cls); void node.offsetWidth; node.classList.add(cls); await sleep(ms); node.classList.remove(cls); };
+
+      const msg = Object.assign(Object.create(Dialog), { box: q('.bbox'), text: q('.dtext'), next: q('.dnext'), timer: null, full: '', menuParent: root });
+      const say = t => msg.say(list(t), ex());
+      root.addEventListener('click', () => { const t = Input.top; if (t && t.isDialog) Input.press('a'); });
+
+      /* ---- critical-hit SOURCE CODE chip ---- */
+      const chip = q('.srcchip');
+      let chipUrl = '';
+      chip.addEventListener('click', e => { e.stopPropagation(); if (chipUrl) { Snd.confirm(); window.open(chipUrl, '_blank', 'noopener'); } });
+      const showChip = url => { chipUrl = url; chip.hidden = false; };
+      const hideChip = () => { chipUrl = ''; chip.hidden = true; };
+
+      /* ---- list menu (questions / bag / team): left labels, right details ---- */
+      const menu = q('.bmenu'), rowsBox = q('.bmoves'), mTitle = q('.busage'), mText = q('.btxt'), backBtn = q('.bback');
+      let listFinish = null;
+      backBtn.addEventListener('click', e => { e.stopPropagation(); if (listFinish) listFinish(-1); });
+      const listMenu = (items, opts = {}) => new Promise(resolve => {
+        rowsBox.innerHTML = '';
+        backBtn.hidden = opts.back === false;
+        let sel = 0, ctrl = null;
+        const set = i => {
+          sel = (i + items.length) % items.length;
+          rows.forEach((b, j) => b.classList.toggle('on', j === sel));
+          mTitle.textContent = items[sel].title || '';
+          mText.textContent = items[sel].desc || '';
+          if (opts.onMove) opts.onMove(sel);
+        };
+        const finish = v => {
+          if (v < 0 && opts.back === false) return;      // must choose
+          listFinish = null;
+          Input.pop(ctrl);
+          menu.hidden = true;
+          if (v < 0) Snd.back(); else Snd.confirm();
+          resolve(v);
+        };
+        const rows = items.map((it, i) => {
+          const b = el('button', 'bmove' + (it.off ? ' off' : ''), esc(it.label));
+          b.addEventListener('click', e => {
+            e.stopPropagation();
+            if (Input.top !== ctrl) return;
+            if (i === sel) finish(i); else { set(i); Snd.move(); }
+          });
+          b.addEventListener('pointerenter', e => { if (Input.top === ctrl && e.pointerType === 'mouse') set(i); });
+          rowsBox.appendChild(b);
+          return b;
+        });
+        menu.hidden = false;
+        set(0);
+        listFinish = finish;
+        ctrl = Input.push({
+          onKey: k => {
+            if (k === 'up' || k === 'left') { set(sel - 1); Snd.move(); }
+            else if (k === 'down' || k === 'right') { set(sel + 1); Snd.move(); }
+            else if (k === 'a') finish(sel);
+            else if (k === 'b') finish(-1);
+            else if (k === 'select') openContact();
+          }
+        });
+      });
+
+      /* ---- main command menu: ASK / BAG / TEAM / RUN ---- */
+      const CMDS = ['ASK', 'BAG', 'TEAM', 'RUN'];
+      const cmdBox = q('.bcmd'), grid = q('.bgrid');
+      let csel = 0, cctrl = null, cmdDone = null;
+      const setC = i => { csel = (i + 4) % 4; cmdBtns.forEach((b, j) => b.classList.toggle('on', j === csel)); };
+      const cmdBtns = CMDS.map((c, i) => {
+        const b = el('button', 'bcmdb', c);
+        b.addEventListener('click', e => {
+          e.stopPropagation();
+          if (!cmdDone || Input.top !== cctrl) return;
+          if (i === csel) cmdDone(i); else { setC(i); Snd.move(); }
+        });
+        b.addEventListener('pointerenter', e => { if (cmdDone && Input.top === cctrl && e.pointerType === 'mouse') setC(i); });
+        grid.appendChild(b);
+        return b;
+      });
+      const commandMenu = () => new Promise(resolve => {
+        q('.bprompt').textContent = `What will\n${chName()} do?`;
+        cmdBox.hidden = false;
+        setC(csel);
+        cctrl = Input.push({
+          onKey: k => {
+            if (k === 'left' || k === 'right') { setC(csel ^ 1); Snd.move(); }
+            else if (k === 'up' || k === 'down') { setC(csel ^ 2); Snd.move(); }
+            else if (k === 'a') cmdDone(csel);
+            else if (k === 'select') openContact();
+          }
+        });
+        cmdDone = i => { cmdDone = null; Input.pop(cctrl); cmdBox.hidden = true; Snd.confirm(); resolve(CMDS[i]); };
+      });
+
+      /* ---- battle actions ---- */
+      async function sendOut(m) {
+        if (active === m) return;
+        if (active) {
+          await say(`${CHAMP} withdrew ${up(active.name)}!`);
+          Snd.back();
+          foeSpr.classList.add('out');
+          await sleep(350);
+        }
+        active = m;
+        hideChip();
+        setCanvas(foeSpr, champSprite(m));
+        showMon(m);
+        Snd.open();
+        foeSpr.classList.remove('out');
+        await sleep(350);
+        await say(`${CHAMP} sent out ${up(m.name)}!`);
+      }
+
+      async function answer(qn, curveball) {
+        const m = byId(qn.by);
+        await sendOut(m);
+        const moves = m.moves || {};
+        const text = qn.answer || moves[qn.move] || '';
+        await say(`${up(m.name)} used ${qn.move}!`);
+        Snd.attack();
+        await anim(foeSpr, 'lunge-l', 320);
+        if (text) await say(text);
+        Snd.hit();
+        await anim(meSpr, 'hit', 600);
+        const st = state();
+        const dmg = curveball ? 5 : Math.ceil(100 / list(cur.questions).length);
+        st.doubt = Math.max(0, st.doubt - dmg);
+        await setDoubt(st.doubt);
+        if (curveball) { await say(["It's not very effective...", '...but the honesty impressed them!']); return; }
+        await say("It's super effective!");
+        const pi = qn.project != null ? qn.project : m.project;
+        const proj = pi != null ? list(D.projects)[pi] : null;
+        const url = proj && safeUrl(proj.code);
+        if (url) {
+          showChip(url);
+          Snd.confirm();
+          await say(`A critical hit! The SOURCE CODE for ${up(proj.name)} is public. Tap the chip or check the BAG.`);
+        }
+      }
+
+      async function ask() {
+        const st = state();
+        const qs = list(cur.questions);
+        const i = await listMenu(qs.map(qn => ({
+          label: qn.label || 'QUESTION',
+          title: st.asked.has(qn) ? 'ALREADY ASKED' : 'PP 1/1',
+          desc: qn.q,
+          off: st.asked.has(qn)
+        })));
+        if (i < 0) return false;
+        const qn = qs[i];
+        if (st.asked.has(qn)) { await say('You already asked that one!'); return false; }
+        st.asked.add(qn);
+        await say([`${chName()} asked:`, `"${qn.q}"`]);
+        Snd.attack();
+        await anim(meSpr, 'lunge-r', 320);
+        await answer(qn, false);
+        if (st.doubt > 0 && st.asked.size === 2 && !st.curved && C.curveball) {
+          st.curved = true;
+          await say(`${chName()} threw a CURVEBALL!`);
+          Snd.attack();
+          await anim(meSpr, 'lunge-r', 320);
+          await say(`"${C.curveball.q}"`);
+          await answer(C.curveball, true);
+        }
+        return st.doubt <= 0;
+      }
+
+      async function bag() {
+        const gh = list(D.contact && D.contact.links).find(l => l && /github/i.test(l.label || '') && safeUrl(l.url));
+        const resume = safeUrl(D.resume);
+        const items = [
+          {
+            label: 'RESUME', title: 'KEY ITEM',
+            desc: resume ? `Opens ${NAME}'s resume.` : 'Opens the Quick View: the whole portfolio on one page.',
+            use: () => { if (resume) window.open(resume, '_blank', 'noopener'); else setQuick(true); }
+          },
+          gh && { label: 'GITHUB LENS', title: 'KEY ITEM', desc: 'Inspects every repo on GitHub.', use: () => window.open(safeUrl(gh.url), '_blank', 'noopener') },
+          { label: 'BUSINESS CARD', title: 'KEY ITEM', desc: `Shows ${NAME}'s contact card: email and links.`, use: () => openContact() },
+          chipUrl && { label: 'SOURCE CODE', title: 'FOUND ITEM', desc: 'Opens the repo from the last critical hit.', use: () => window.open(chipUrl, '_blank', 'noopener') }
+        ].filter(Boolean);
+        const i = await listMenu(items);
+        if (i < 0) return;
+        await say(`${chName()} used the ${items[i].label}!`);
+        await items[i].use();
+      }
+
+      async function team(first) {
+        const pick = await listMenu(challengers.map(c => ({ label: up(c.name), title: up(c.role), desc: c.blurb || '' })), {
+          back: !first,
+          onMove: j => showMe(challengers[j])
+        });
+        if (pick < 0 || challengers[pick] === cur) { if (cur) showMe(cur); return; }
+        const next = challengers[pick];
+        if (cur) {
+          showMe(cur);
+          await say(`Come back, ${chName()}!`);
+          Snd.back();
+          meSpr.classList.add('out');
+          await sleep(350);
+        }
+        cur = next;
+        state();
+        showMe(cur);
+        Snd.open();
+        meSpr.classList.remove('out');
+        await sleep(350);
+        await say(`Go! ${chName()}!`);
+      }
+
+      /* ---- intro ---- */
+      Input.locked = true;
+      Snd.open();
+      await Fx.flash();
+      await Fx.flash();
+      await Fx.out();
+      screen.appendChild(root);
+      await Fx.in();
+      Input.locked = false;
+
+      await say([`${CHAMP} wants to battle!`, ...list(C.intro)]);
+      await sendOut(byId(C.lead || party[0].id));
+      await say('Who is challenging the CHAMPION? Pick the role you are hiring for.');
+      showMe(challengers[0]);
+      meSpr.classList.remove('out');
+      await team(true);
+
+      /* ---- battle loop ---- */
+      let result = null;
+      while (!result) {
+        const c = await commandMenu();
+        if (c === 'ASK') { if (await ask()) result = 'win'; }
+        else if (c === 'BAG') await bag();
+        else if (c === 'TEAM') await team(false);
+        else if (c === 'RUN') {
+          if (await msg.ask('Leave the CHAMPION battle?', ['YES', 'NO']) === 0) { await say('Got away safely!'); result = 'run'; }
+        }
+      }
+
+      if (result === 'win') {
+        hideChip();
+        await say(list(C.win).length ? C.win : ["{CH} was convinced!"]);
+        this.badge = true;
+        try { localStorage.setItem('codeorb-badge', '1'); } catch (e) { /* storage blocked */ }
+        msg.clear();
+        const card = el('div', 'bresult champ-win', `<div class="rhead">CHAMPION BADGE!</div><div class="rbadge"></div>
+          <div class="rtext">${esc(fill(C.badgeText || 'You earned the CHAMPION BADGE!', ex()))}</div>
+          <div class="rhint">A: CONTACT ${esc(NAME)}</div>`);
+        card.querySelector('.rbadge').appendChild(S.badgeIcon());
+        root.appendChild(card);
+        Snd.jingle();
+        await new Promise(res => {
+          const ctrl = Input.push({
+            onKey: k => {
+              if (k === 'a' || k === 'b') { Input.pop(ctrl); res(); }
+              else if (k === 'select') openContact();
+            }
+          });
+          card.addEventListener('click', e => { e.stopPropagation(); if (Input.top === ctrl) { Input.pop(ctrl); res(); } });
+        });
+      }
+
+      /* ---- exit ---- */
+      Input.locked = true;
+      await Fx.out();
+      root.remove();
+      Input.pop(blocker);
+      await Fx.in();
+      Input.locked = false;
+      this.active = false;
+      if (result === 'win') await openContact();
+      return result === 'win';
+    }
+  };
+
   /* ---------------- title screen ---------------- */
   function showTitle() {
     return new Promise(resolve => {
@@ -1018,6 +1398,7 @@
             <h1>${esc(D.name || NAME)}</h1>
             <p class="qv-title">${esc(D.title || '')}</p>
             <p class="qv-types">${list(a.types).map(badge).join('')}</p>
+            ${D.champion ? '<p><a href="#" class="qv-champ">&#9654; Play the Champion Interview battle</a></p>' : ''}
           </div>
         </header>
         <section><h2>About me</h2>${paras(a.bio)}${facts ? `<ul class="qv-facts">${facts}</ul>` : ''}</section>
@@ -1034,9 +1415,11 @@
       setQuick(false);
       Battle.start(list(D.projects)[a.dataset.i]);
     }));
+    const champLink = quick.querySelector('.qv-champ');
+    if (champLink) champLink.addEventListener('click', e => { e.preventDefault(); Snd.init(); setQuick(false); Champion.start(); });
     quick.querySelectorAll('.qv-card').forEach(card => {
       const p = list(D.projects)[card.dataset.i];
-      card.querySelector('.qv-cr').appendChild(S.creature(p.name || card.dataset.i));
+      card.querySelector('.qv-cr').appendChild(spriteFor(p, card.dataset.i));
     });
     S.avatar(D.photo, D.name || NAME).then(cv => quick.querySelector('.qv-av').appendChild(cv));
   }

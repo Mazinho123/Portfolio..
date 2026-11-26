@@ -36,6 +36,7 @@
 
 - **🕹️ Playable Handheld Console:** Fully interactive retro console with working D-pad, A/B buttons, and screen effects.
 - **⚔️ Turn-Based Project Boss Battles:** Experience projects as Pokémon-style RPG battles where CLI commands act as moves to overcome real engineering problems.
+- **🏆 Champion Interview Battle:** Recruiters challenge "Champion Devroop" with interview questions; each answer comes from a real project and lowers their DOUBT bar until they're convinced.
 - **🔊 Procedural 8-bit Synthesizer:** Real-time retro sound effects generated on the fly via the Web Audio API.
 - **🎨 Canvas-Rendered Pixel Art:** Custom sprites, procedural project creatures, and glowing Pokéball-inspired orbs.
 - **⚡ Recruiter "Quick View" Mode:** Toggle instant, accessible view anytime (`#quick` or the top-right button) for a clean, resume-style layout.
@@ -70,6 +71,18 @@
 
 ---
 
+## 🏆 Champion Interview Battle
+
+Select **Prof. Oak** in the lab (or accept his offer after opening all three Pokéballs) to battle **Champion Devroop**.
+
+- **Pick your challenger:** QUERRET (ML Lead), STACKLE (Backend Lead) or SCOUTLY (Recruiter). Each asks different questions.
+- **ASK / BAG / TEAM / RUN:** ask interview questions, use items (Resume → Quick View, GitHub Lens, Business Card), switch roles, or leave.
+- **The Champion's party is the projects:** EMBERKIT (wt), CITEOWL (Better-RAG), OCULYNX (Gaze Detection) and ACE (skills & soft skills). The right one switches in for each question and answers with a real feature.
+- **Small touches:** switch-in lines, a critical hit that reveals a **SOURCE CODE** chip, a Kubernetes **curveball** answered honestly, and a **CHAMPION BADGE** that unlocks the contact card.
+- **Customize:** every question, answer and party member lives in the `champion` block of `js/data.js`.
+
+---
+
 ## 🎮 Controls
 
 You can interact using either your keyboard or the on-screen tactile buttons:
@@ -91,7 +104,10 @@ You can interact using either your keyboard or the on-screen tactile buttons:
 Frontend:   Vanilla JavaScript (ES6+), HTML5 Canvas, CSS3
 Audio:      Web Audio API (Procedural 8-bit sound chip synthesis)
 Assets:     Custom pixel art matrices & procedural sprite generation
-Backend/AI: Python, FastAPI, Docker, llama.cpp, ChromaDB, MediaPipe, OpenCV
+AI/ML:      LLMs & RAG, AI agents, LangChain, scikit-learn, TensorFlow, OpenCV, MediaPipe, llama.cpp
+Backend:    Python, FastAPI, REST & SSE APIs, Redis, ChromaDB / FAISS, Flask
+Frontend:   TypeScript, React, Next.js, Tailwind CSS
+Tools:      Docker, Git, Typer CLI, pytest, Jupyter
 ```
 
 ---
